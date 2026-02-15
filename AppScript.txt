@@ -1,0 +1,75 @@
+const TOKEN = "YOUR KOBO API KEY";
+const ASSET_UID = "YOUR KOBO FORM ID";
+const KOBO_URL = "https://kc-eu.kobotoolbox.org/api/v1/submissions.json";
+
+function sendAllRowsToKobo() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Sheet1");
+  const data = sheet.getDataRange().getValues();
+
+  const headers = data[0].map(h => String(h).trim()); // row1 headers
+  const rows = data.slice(1); // row2..end
+
+  // find status column index (recommended to name it "status")
+  const statusColIndex = headers.indexOf("status"); // 0-based
+  if (statusColIndex === -1) {
+    throw new Error('Please add a header named "status" ');
+  }
+
+  rows.forEach((row, i) => {
+    const sheetRowNumber = i + 2; // because row1 = headers
+
+    // skip empty row (case_id empty)
+    if (!row[0]) return;
+
+    // skip if already uploaded
+    if (String(row[statusColIndex]).toLowerCase() === "uploaded") return;
+
+    // build submission object from headers
+    let submission = {};
+    headers.forEach((header, col) => {
+      if (!header) return;
+      if (header === "status") return; // don't send status to Kobo
+      const value = row[col];
+      if (value !== "" && value !== null && value !== undefined) {
+        submission[header] = value;
+      }
+    });
+
+    // normalize date to YYYY-MM-DD if it's a Date object
+    if (submission.registration_date instanceof Date) {
+      submission.registration_date = Utilities.formatDate(
+        submission.registration_date,
+        "UTC",
+        "yyyy-MM-dd"
+      );
+    }
+
+    // required for KoBoCAT
+    submission.meta = { instanceID: "uuid:" + Utilities.getUuid() };
+
+    const payload = { id: ASSET_UID, submission };
+
+    const options = {
+      method: "post",
+      contentType: "application/json",
+      headers: { "Authorization": "Token " + TOKEN },
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    };
+
+    const res = UrlFetchApp.fetch(KOBO_URL, options);
+    const code = res.getResponseCode();
+    const text = res.getContentText();
+
+    Logger.log(`Row ${sheetRowNumber} -> ${code}: ${text}`);
+
+    // mark uploaded only if success
+    if (code === 200 || code === 201) {
+      sheet.getRange(sheetRowNumber, statusColIndex + 1).setValue("uploaded");
+    } else {
+      sheet.getRange(sheetRowNumber, statusColIndex + 1).setValue("failed: " + code);
+    }
+  });
+
+  Logger.log("DONE");
+}
